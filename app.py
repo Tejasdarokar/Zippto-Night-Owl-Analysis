@@ -44,6 +44,34 @@ def find_col(frame, aliases, required=False, label="column"):
             for n, original in lookup.items():
                 if a in n or n in a:
                     return original
+
+    # Timestamp fallback: some source versions use non-standard names such as
+    # order_placed_ist, placed_ts, created_time_utc, or purchase_datetime.
+    # First inspect likely column names, then verify that their values parse as dates.
+    if "timestamp" in label.lower() or "date" in label.lower():
+        likely = []
+        for original in frame.columns:
+            n = norm(original)
+            if any(token in n for token in (
+                "date", "time", "timestamp", "datetime", "created",
+                "placed", "orderdt", "ordered", "orderat", "epoch", "unix", "ts"
+            )):
+                likely.append(original)
+        best_col, best_score = None, 0.0
+        for original in likely:
+            sample = frame[original].dropna().astype(str).head(200)
+            if sample.empty:
+                continue
+            try:
+                parsed = pd.to_datetime(sample, errors="coerce", format="mixed", utc=True)
+                score = float(parsed.notna().mean())
+            except (TypeError, ValueError, OverflowError):
+                score = 0.0
+            if score > best_score:
+                best_col, best_score = original, score
+        if best_col is not None and best_score >= 0.70:
+            return best_col
+
     if required:
         raise ValueError(
             f"Could not identify {label}. Available columns: {', '.join(map(str, frame.columns))}. "
@@ -130,7 +158,7 @@ try:
     order_col = find_col(raw, ["order_id", "orderid", "id", "order_number"], False, "order ID")
     customer_col = find_col(raw, ["customer_id", "customerid", "user_id", "userid", "customer"], False, "customer ID")
     city_col = find_col(raw, ["city", "city_name", "delivery_city"], False, "city")
-    date_col = find_col(raw, ["created_at", "order_time", "order_timestamp", "ordered_at", "timestamp", "order_date", "order_datetime", "order_date_time", "created_on", "order_created_at", "datetime", "date"], True, "order timestamp")
+    date_col = find_col(raw, ["created_at", "order_time", "order_timestamp", "ordered_at", "timestamp", "order_date", "order_datetime", "order_date_time", "created_on", "order_created_at", "datetime", "date", "order_placed_at", "order_placed_ist", "placed_at", "placed_time", "placed_ts", "created_time", "created_at_ist", "created_at_utc", "order_ts", "order_ts_utc", "purchase_datetime", "epoch", "unix_timestamp"], True, "order timestamp")
     status_col = find_col(raw, ["status", "order_status", "delivery_status"], False, "order status")
     gmv_col = find_col(raw, ["gmv", "order_value", "gross_merchandise_value", "subtotal", "order_amount", "amount"], True, "GMV")
     discount_col = find_col(raw, ["discount_amount", "discount", "promo_discount", "coupon_discount", "discount_value"], False, "discount")
